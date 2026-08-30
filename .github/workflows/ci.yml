@@ -1,0 +1,65 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # 主開発環境
+          - name: macOS (arm64)
+            runner: macos-latest
+            os: mac
+          # WSL2 相当
+          - name: Linux x86_64
+            runner: ubuntu-22.04
+            os: linux
+          # Jetson (JetPack 6) 相当。glibc 2.35 / aarch64 で PySide6 6.8.0 が
+          # 入ることを検証するゲート。依存を上げるとここが落ちる（仕様書 §5.2）。
+          - name: Linux aarch64 (Jetson相当)
+            runner: ubuntu-22.04-arm
+            os: linux
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Qt の system 依存を導入 (Linux)
+        if: matrix.os == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libgl1 libegl1 libglib2.0-0 libxkbcommon-x11-0 \
+            libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 \
+            libxcb-randr0 libxcb-render-util0 libxcb-shape0 \
+            libxcb-xinerama0 libxcb-xkb1
+
+      - name: uv を導入
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: 依存を解決
+        run: uv sync --locked
+
+      - name: glibc と解決結果を記録
+        run: |
+          uv run python -c "import PySide6, sys, platform; print('PySide6', PySide6.__version__, '/', platform.machine(), '/ Python', sys.version)"
+
+      - name: lint
+        run: uv run ruff check .
+
+      - name: format check
+        run: uv run ruff format --check .
+
+      - name: テスト
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: uv run pytest
